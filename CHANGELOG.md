@@ -22,6 +22,8 @@
 - **[Fixed]:** Safely upgraded direct patch dependencies (`pydantic`, `pydantic-core`, `opentelemetry-api`) via `uv lock --upgrade`.
 
 ## [Unreleased]
+- **[Fixed]:** Prevented `_resolve_call_args` from passing positional arguments to single-parameter `KEYWORD_ONLY` / `VAR_KEYWORD` callables, fixed unbounded memory growth in `RunRegistry._runs_by_id`, escaped untrusted workflow/task names in `DASHBOARD_HTML` to prevent XSS, and returned clean 422/exit-1 errors for invalid workflow definitions in the API and CLI.
+- **[Pruned]:** Removed orphaned one-off patch scripts (`fix_cli.py`, `fix_lint.py`, `fix_lint2.py`, `fix_tests.py`, `fix_type.py`, `fix_type2.py`) and dead `WorkflowEngine._current_tasks` attribute, restoring clean `ruff check .`.
 - **[CI/CD]:** Added missing `pytest` test suite execution to GitHub Actions CI workflow (`ci.yml`) across Python 3.10, 3.11, and 3.12 matrices.
 - **[Hygiene]:** Formatted `src/catalyst/domain/engine.py` to achieve 100% compliance with `ruff format --check src/` and enforced strict CI error status.
 - **[QA Verified]:** Verified the engine parameter resolution bug fix (`VAR_POSITIONAL` logic). Checked fast paths, memory safety, and dependency injections. Ensured codebase remains zero-bloat.

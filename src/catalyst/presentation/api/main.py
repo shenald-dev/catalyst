@@ -72,6 +72,11 @@ class RunRegistry:
         self.start_time: float = time.time()
 
     def record_run(self, run_data: dict[str, Any]) -> None:
+        if self.runs.maxlen == 0:
+            return
+        if self.runs.maxlen is not None and len(self.runs) == self.runs.maxlen:
+            evicted = self.runs.pop()
+            self._runs_by_id.pop(evicted["run_id"], None)
         self.runs.appendleft(run_data)
         self._runs_by_id[run_data["run_id"]] = run_data
 
@@ -208,17 +213,20 @@ async def run_declarative_workflow(definition: WorkflowDefinition) -> dict[str, 
 
     engine.add_listener(sse_event_relay)
 
-    for t in definition.tasks:
-        retry_policy = RetryPolicy(max_retries=t.retries) if t.retries > 0 else None
-        engine.add_task(
-            name=t.name,
-            func=_build_task_callable(t.operation, t.payload),
-            dependencies=t.dependencies,
-            timeout=t.timeout,
-            retry_policy=retry_policy,
-        )
+    try:
+        for t in definition.tasks:
+            retry_policy = RetryPolicy(max_retries=t.retries) if t.retries > 0 else None
+            engine.add_task(
+                name=t.name,
+                func=_build_task_callable(t.operation, t.payload),
+                dependencies=t.dependencies,
+                timeout=t.timeout,
+                retry_policy=retry_policy,
+            )
 
-    results = await engine.execute()
+        results = await engine.execute()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     serialized = results.to_dict()
 
     record = {
@@ -461,6 +469,15 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <script>
     let recentRuns = [];
 
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     async function loadStats() {
       try {
         const res = await fetch('/api/v1/workflows/runs');
@@ -493,18 +510,24 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         return;
       }
 
-      container.innerHTML = recentRuns.map(r => `
-        <div onclick='renderRunDetailsById("${r.run_id}")' class="p-2.5 rounded-xl bg-gray-800/40 hover:bg-gray-800 border border-gray-700/50 cursor-pointer transition flex items-center justify-between">
+      container.innerHTML = recentRuns.map(r => {
+        const safeId = escapeHtml(r.run_id);
+        const safeName = escapeHtml(r.name || 'custom_dag');
+        const safeCreated = escapeHtml(r.created_at);
+        const safeStatus = escapeHtml(String(r.status || '').toUpperCase());
+        return `
+        <div data-run-id="${safeId}" onclick="renderRunDetailsById(this.dataset.runId)" class="p-2.5 rounded-xl bg-gray-800/40 hover:bg-gray-800 border border-gray-700/50 cursor-pointer transition flex items-center justify-between">
           <div>
-            <div class="font-semibold text-xs text-white">${r.name || 'custom_dag'}</div>
-            <div class="text-[10px] text-gray-400 font-mono">${r.run_id} • ${r.created_at}</div>
+            <div class="font-semibold text-xs text-white">${safeName}</div>
+            <div class="text-[10px] text-gray-400 font-mono">${safeId} • ${safeCreated}</div>
           </div>
           <div class="text-right">
-            <span class="px-2 py-0.5 rounded text-[10px] font-bold ${r.status === 'success' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'}">${r.status.toUpperCase()}</span>
+            <span class="px-2 py-0.5 rounded text-[10px] font-bold ${r.status === 'success' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'}">${safeStatus}</span>
             <div class="text-[10px] text-gray-400 mt-0.5">${r.duration_ms ? r.duration_ms.toFixed(1) + 'ms' : ''}</div>
           </div>
         </div>
-      `).join('');
+      `;
+      }).join('');
     }
 
     function renderRunDetailsById(runId) {
@@ -534,8 +557,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
         return `
           <div class="flex flex-col items-center min-w-[120px] p-3 rounded-xl bg-gray-800/80 border border-gray-700 shadow-md">
-            <div class="font-bold text-xs text-white">${name}</div>
-            <span class="mt-1.5 px-2 py-0.5 rounded text-[9px] font-semibold uppercase border ${badgeColor}">${status}</span>
+            <div class="font-bold text-xs text-white">${escapeHtml(name)}</div>
+            <span class="mt-1.5 px-2 py-0.5 rounded text-[9px] font-semibold uppercase border ${badgeColor}">${escapeHtml(status)}</span>
             <div class="text-[10px] text-gray-400 mt-1">${m && m.duration_ms ? m.duration_ms.toFixed(1) + 'ms' : ''}</div>
           </div>
         `;
@@ -555,7 +578,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
         return `
           <div class="flex items-center text-xs space-x-3">
-            <div class="w-28 font-mono text-gray-300 truncate">${name}</div>
+            <div class="w-28 font-mono text-gray-300 truncate">${escapeHtml(name)}</div>
             <div class="flex-1 bg-gray-800 rounded-full h-4 overflow-hidden p-0.5">
               <div class="${barColor} h-full rounded-full transition-all duration-500 flex items-center justify-end pr-1 text-[9px] font-bold text-black" style="width: ${widthPct}%">
                 ${d.toFixed(1)}ms
@@ -596,7 +619,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         const row = document.createElement('div');
         row.className = 'p-1.5 rounded bg-gray-800/40 border border-gray-700/30 flex items-center justify-between text-gray-300';
         row.innerHTML = `
-          <span><span class="text-brand-400 font-semibold">[${evtName}]</span> ${data.task_name ? data.task_name : ''}</span>
+          <span><span class="text-brand-400 font-semibold">[${escapeHtml(evtName)}]</span> ${data.task_name ? escapeHtml(data.task_name) : ''}</span>
           <span class="text-gray-500 text-[10px]">${new Date().toLocaleTimeString()}</span>
         `;
         container.prepend(row);

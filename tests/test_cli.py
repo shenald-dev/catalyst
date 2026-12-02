@@ -236,3 +236,31 @@ def test_cli_run_workflow_compute_iter(capsys: pytest.CaptureFixture[str]) -> No
     import os
     if os.path.exists(temp_path): os.remove(temp_path)
     assert '"status": "success"' in captured.out
+
+
+def test_cli_run_workflow_unregistered_dependency(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import os
+
+    bad_dag = {
+        "name": "bad_dag",
+        "tasks": [{"name": "A", "dependencies": ["missing"]}],
+    }
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump(bad_dag, f)
+        temp_path = f.name
+
+    try:
+        with (
+            patch("sys.argv", ["catalyst", "run", temp_path]),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            main()
+        assert exc_info.value.code == 1
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+    captured = capsys.readouterr()
+    assert "Workflow Error" in captured.err

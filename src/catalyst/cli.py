@@ -101,51 +101,57 @@ def run_workflow_file(args: argparse.Namespace) -> None:
     engine = WorkflowEngine(max_concurrency=data.get("max_concurrency"))
     tasks_data = data.get("tasks", [])
 
-    for t_def in tasks_data:
-        name = t_def["name"]
-        deps = t_def.get("dependencies", [])
-        timeout = t_def.get("timeout")
-        retries = t_def.get("retries", 0)
-        op = t_def.get("operation", "echo")
-        payload = t_def.get("payload")
+    try:
+        for t_def in tasks_data:
+            name = t_def["name"]
+            deps = t_def.get("dependencies", [])
+            timeout = t_def.get("timeout")
+            retries = t_def.get("retries", 0)
+            op = t_def.get("operation", "echo")
+            payload = t_def.get("payload")
 
-        retry_policy = RetryPolicy(max_retries=retries) if retries > 0 else None
+            retry_policy = RetryPolicy(max_retries=retries) if retries > 0 else None
 
-        def make_task_fn(operation: str, p: Any) -> Callable[..., Any]:
-            async def task_fn(*args: Any, **kwargs: Any) -> Any:
-                if operation == "echo":
-                    return p if p is not None else (args or kwargs)
-                elif operation == "sleep":
-                    await asyncio.sleep(float(p or 0.05))
-                    return f"Slept {p}s"
-                elif operation == "fail":
-                    raise ValueError(p or "Forced failure")
-                elif operation == "compute":
-                    nums: list[float] = []
-                    for item in list(args) + list(kwargs.values()):
-                        if isinstance(item, (int, float)):
-                            nums.append(float(item))
-                        elif isinstance(item, (list, tuple, set)):
-                            nums.extend(
-                                float(x) for x in item if isinstance(x, (int, float))
-                            )
-                    return sum(nums) if nums else (p or 0)
-                return p
+            def make_task_fn(operation: str, p: Any) -> Callable[..., Any]:
+                async def task_fn(*args: Any, **kwargs: Any) -> Any:
+                    if operation == "echo":
+                        return p if p is not None else (args or kwargs)
+                    elif operation == "sleep":
+                        await asyncio.sleep(float(p or 0.05))
+                        return f"Slept {p}s"
+                    elif operation == "fail":
+                        raise ValueError(p or "Forced failure")
+                    elif operation == "compute":
+                        nums: list[float] = []
+                        for item in list(args) + list(kwargs.values()):
+                            if isinstance(item, (int, float)):
+                                nums.append(float(item))
+                            elif isinstance(item, (list, tuple, set)):
+                                nums.extend(
+                                    float(x)
+                                    for x in item
+                                    if isinstance(x, (int, float))
+                                )
+                        return sum(nums) if nums else (p or 0)
+                    return p
 
-            return task_fn
+                return task_fn
 
-        engine.add_task(
-            name=name,
-            func=make_task_fn(op, payload),
-            dependencies=deps,
-            timeout=timeout,
-            retry_policy=retry_policy,
+            engine.add_task(
+                name=name,
+                func=make_task_fn(op, payload),
+                dependencies=deps,
+                timeout=timeout,
+                retry_policy=retry_policy,
+            )
+
+        print(
+            f"🚀 Running workflow '{data.get('name', 'custom_dag')}' ({len(tasks_data)} tasks)..."
         )
-
-    print(
-        f"🚀 Running workflow '{data.get('name', 'custom_dag')}' ({len(tasks_data)} tasks)..."
-    )
-    results = asyncio.run(engine.execute())
+        results = asyncio.run(engine.execute())
+    except (ValueError, KeyError, TypeError) as e:
+        print(f"❌ Workflow Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     if args.json:
         print(json.dumps(results.to_dict(), indent=2))
@@ -182,7 +188,7 @@ def validate_workflow_file(args: argparse.Namespace) -> None:
                 func=lambda: None,
                 dependencies=t_def.get("dependencies", []),
             )
-        except ValueError as ve:
+        except (ValueError, KeyError, TypeError) as ve:
             print(f"❌ Validation Error: {ve}", file=sys.stderr)
             sys.exit(1)
 

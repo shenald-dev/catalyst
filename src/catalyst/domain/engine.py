@@ -180,9 +180,14 @@ def _resolve_call_args(
         and not args
         and not has_var_positional
     ):
-        dep_name = dependencies[0]
-        if dep_name in upstream_results:
-            args.append(upstream_results[dep_name])
+        only_param = next(iter(params.values()))
+        if only_param.kind in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        ):
+            dep_name = dependencies[0]
+            if dep_name in upstream_results:
+                args.append(upstream_results[dep_name])
     elif has_var_positional:
         for dep in dependencies:
             if dep in upstream_results and dep not in mapped_deps:
@@ -207,7 +212,7 @@ class WorkflowEngine:
         self._predecessors: dict[str, list[str]] = {}
         self._cached_topo_order: list[str] | None = None
         self._listeners: list[Callable[[WorkflowEvent], Any]] = []
-        self._current_tasks: dict[str, asyncio.Task[Any]] | None = None
+        self._listener_tasks: set[asyncio.Task[Any]] = set()
         self._current_metrics: dict[str, TaskMetrics] | None = None
         self.max_concurrency: int | None = max_concurrency
         self._semaphore: asyncio.Semaphore | None = None
@@ -232,7 +237,9 @@ class WorkflowEngine:
             try:
                 res = listener(event)
                 if inspect.iscoroutine(res):
-                    asyncio.create_task(res)
+                    task = asyncio.create_task(res)
+                    self._listener_tasks.add(task)
+                    task.add_done_callback(self._listener_tasks.discard)
             except Exception as e:  # noqa: BLE001
                 logger.warning("Event listener failed: %s", e)
 
@@ -546,7 +553,6 @@ class WorkflowEngine:
             node: TaskMetrics(task_name=node, status="pending")
             for node in self._cached_topo_order
         }
-        self._current_tasks = tasks
         self._current_metrics = task_metrics
 
         for node in self._cached_topo_order:
@@ -561,7 +567,6 @@ class WorkflowEngine:
             try:
                 await asyncio.gather(*tasks.values(), return_exceptions=True)
             except BaseException:
-                self._current_tasks = None
                 self._current_metrics = None
                 for task in tasks.values():
                     task.cancel()
@@ -596,7 +601,6 @@ class WorkflowEngine:
             total_duration_ms=total_duration_ms,
             status=overall_status,
         )
-        self._current_tasks = None
         self._current_metrics = None
         return result_obj
 

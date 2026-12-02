@@ -41,3 +41,21 @@ def test_resolve_call_args_var_positional_with_positional_or_keyword_and_match()
 
     call_args, _call_kwargs = _resolve_call_args(my_func, ["A", "B"], {"A": 1, "B": 2})
     assert call_args == (2, 1)
+
+
+def test_resolve_call_args_single_var_keyword_not_passed_positionally() -> None:
+    def my_func(**kwargs: int) -> None:
+        pass
+
+    call_args, call_kwargs = _resolve_call_args(my_func, ["A"], {"A": 1})
+    assert call_args == ()
+    assert call_kwargs == {}
+
+
+def test_resolve_call_args_single_keyword_only_not_passed_positionally() -> None:
+    def my_func(*, other: int = 0) -> None:
+        pass
+
+    call_args, call_kwargs = _resolve_call_args(my_func, ["A"], {"A": 1})
+    assert call_args == ()
+    assert call_kwargs == {}
