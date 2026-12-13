@@ -2,6 +2,7 @@ import asyncio
 import collections
 import json
 import logging
+import math
 import time
 import uuid
 from collections.abc import AsyncGenerator, Callable
@@ -42,7 +43,9 @@ class TaskDefinition(BaseModel):
     dependencies: list[str] = Field(
         default_factory=list, description="List of dependency task names"
     )
-    timeout: float | None = Field(None, description="Timeout in seconds")
+    timeout: float | None = Field(
+        None, gt=0, allow_inf_nan=False, description="Timeout in seconds"
+    )
     retries: int = Field(0, ge=0, le=10, description="Max retries on failure")
 
 
@@ -168,12 +171,23 @@ async def execute_workflow() -> dict[str, Any]:
 # --- Next-Gen Declarative Workflow API ---
 
 
+MAX_SLEEP_SECONDS = 30.0
+
+
 def _build_task_callable(operation: str, payload: Any) -> Callable[..., Any]:
     async def callable_impl(*args: Any, **kwargs: Any) -> Any:
         if operation == "echo":
             return payload if payload is not None else (args or kwargs or "ok")
         elif operation == "sleep":
-            duration = float(payload or 0.05)
+            duration = 0.05 if payload is None else float(payload)
+            if (
+                not math.isfinite(duration)
+                or duration < 0
+                or duration > MAX_SLEEP_SECONDS
+            ):
+                raise ValueError(
+                    f"Sleep duration must be between 0 and {MAX_SLEEP_SECONDS} seconds"
+                )
             await asyncio.sleep(duration)
             return f"Slept {duration}s"
         elif operation == "fail":
@@ -181,15 +195,19 @@ def _build_task_callable(operation: str, payload: Any) -> Callable[..., Any]:
         elif operation == "compute":
             nums: list[float] = []
             for item in list(args) + list(kwargs.values()):
-                if isinstance(item, (int, float)):
+                if isinstance(item, (int, float)) and not isinstance(item, bool):
                     nums.append(float(item))
                 elif isinstance(item, (list, tuple, set)):
-                    nums.extend(float(x) for x in item if isinstance(x, (int, float)))
+                    nums.extend(
+                        float(x)
+                        for x in item
+                        if isinstance(x, (int, float)) and not isinstance(x, bool)
+                    )
             return sum(nums) if nums else (payload or 0)
         elif operation == "transform":
             inputs = args or list(kwargs.values())
             return f"Transformed: {inputs}"
-        return payload or "ok"
+        return payload if payload is not None else "ok"
 
     return callable_impl
 
@@ -291,7 +309,7 @@ async def global_event_stream() -> StreamingResponse:
             while True:
                 msg = await queue.get()
                 evt_type = msg.get("event_type", "message")
-                yield f"event: {evt_type}\ndata: {json.dumps(msg)}\n\n"
+                yield f"event: {evt_type}\ndata: {json.dumps(msg, default=str)}\n\n"
         except asyncio.CancelledError:
             pass
         finally:
@@ -392,7 +410,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <div class="text-[11px] text-gray-500 mt-1 flex items-center gap-1"><i class="fa-solid fa-gauge-high"></i> Microsecond Overhead</div>
       </div>
       <div class="glass-card p-4 rounded-xl">
-        <div class="text-xs font-medium text-gray-400 uppercase tracking-wider mb-1">Engine Engine Status</div>
+        <div class="text-xs font-medium text-gray-400 uppercase tracking-wider mb-1">Engine Status</div>
         <div class="text-2xl font-extrabold text-brand-400 flex items-center gap-2">
           Active <span class="w-2.5 h-2.5 rounded-full bg-brand-500"></span>
         </div>
@@ -625,7 +643,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         container.prepend(row);
       }
 
-      ['task_started', 'task_completed', 'task_failed', 'task_skipped', 'workflow_started', 'workflow_completed'].forEach(evtName => {
+      ['task_started', 'task_completed', 'task_failed', 'task_skipped', 'task_retrying', 'workflow_started', 'workflow_completed'].forEach(evtName => {
         evtSource.addEventListener(evtName, (e) => {
           try {
             const data = JSON.parse(e.data);

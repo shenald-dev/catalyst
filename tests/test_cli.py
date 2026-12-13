@@ -264,3 +264,84 @@ def test_cli_run_workflow_unregistered_dependency(
 
     captured = capsys.readouterr()
     assert "Workflow Error" in captured.err
+
+
+@pytest.mark.parametrize("nodes", [1, 2, 3])
+def test_cli_benchmark_small_node_counts(
+    capsys: pytest.CaptureFixture[str], nodes: int
+) -> None:
+    with patch("sys.argv", ["catalyst", "benchmark", "--nodes", str(nodes)]):
+        main()
+    captured = capsys.readouterr()
+    assert f"Total Executed Tasks: {nodes}" in captured.out
+    assert "Failures / Errors:    0" in captured.out
+
+
+def test_cli_benchmark_invalid_node_count(capsys: pytest.CaptureFixture[str]) -> None:
+    with (
+        patch("sys.argv", ["catalyst", "benchmark", "--nodes", "0"]),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        main()
+    assert exc_info.value.code == 1
+    captured = capsys.readouterr()
+    assert "--nodes must be at least 1" in captured.err
+
+
+@pytest.mark.parametrize("payload", [[], {"tasks": "not_a_list"}, {"tasks": [123]}])
+@pytest.mark.parametrize("cmd", ["run", "validate"])
+def test_cli_malformed_json_structure_exits_cleanly(
+    capsys: pytest.CaptureFixture[str], payload: object, cmd: str
+) -> None:
+    import os
+
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump(payload, f)
+        temp_path = f.name
+
+    try:
+        with (
+            patch("sys.argv", ["catalyst", cmd, temp_path]),
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            main()
+        assert exc_info.value.code == 1
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+    captured = capsys.readouterr()
+    assert captured.err.strip() != ""
+
+
+def test_cli_run_sleep_zero_negative_and_compute_bool(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import os
+
+    dag_def = {
+        "name": "edge_ops",
+        "tasks": [
+            {"name": "zero_sleep", "operation": "sleep", "payload": 0},
+            {"name": "neg_sleep", "operation": "sleep", "payload": -1},
+            {"name": "bool_src", "operation": "echo", "payload": [True, False, 5]},
+            {"name": "sum_op", "operation": "compute", "dependencies": ["bool_src"]},
+        ],
+    }
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump(dag_def, f)
+        temp_path = f.name
+
+    try:
+        with patch("sys.argv", ["catalyst", "run", temp_path, "--json"]):
+            main()
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+    captured = capsys.readouterr()
+    json_body = captured.out[captured.out.index("{") :]
+    parsed = json.loads(json_body)
+    assert parsed["results"]["zero_sleep"] == "Slept 0.0s"
+    assert "non-negative finite number" in parsed["results"]["neg_sleep"]["error"]
+    assert parsed["results"]["sum_op"] == 5.0

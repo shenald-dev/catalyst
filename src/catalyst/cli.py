@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import io
 import json
+import math
 import os
 import sys
 import time
@@ -24,6 +25,9 @@ from catalyst import RetryPolicy, TaskError, WorkflowEngine
 
 def create_sample_dag(node_count: int = 100) -> WorkflowEngine:
     """Creates a synthetic DAG with wide concurrency and chained dependencies."""
+    if node_count < 1:
+        raise ValueError("node_count must be at least 1")
+
     engine = WorkflowEngine()
 
     async def root_task() -> str:
@@ -31,9 +35,11 @@ def create_sample_dag(node_count: int = 100) -> WorkflowEngine:
 
     engine.add_task("root", root_task)
 
+    tier_1_end = max(1, int(node_count * 0.8))
+
     # Level 1: 80% of nodes depend on root
     tier_1_nodes = []
-    for i in range(1, int(node_count * 0.8)):
+    for i in range(1, tier_1_end):
         name = f"tier1_node_{i}"
         tier_1_nodes.append(name)
 
@@ -43,15 +49,19 @@ def create_sample_dag(node_count: int = 100) -> WorkflowEngine:
         engine.add_task(name, worker_task, dependencies=["root"])
 
     # Level 2: Remaining nodes aggregate tier 1 nodes
-    for j in range(int(node_count * 0.8), node_count):
+    for j in range(tier_1_end, node_count):
         name = f"agg_node_{j}"
         # Depend on a subset of tier 1 nodes
-        deps = tier_1_nodes[j % len(tier_1_nodes) : j % len(tier_1_nodes) + 3]
+        if tier_1_nodes:
+            start_idx = j % len(tier_1_nodes)
+            deps = tier_1_nodes[start_idx : start_idx + 3]
+        else:
+            deps = ["root"]
 
         async def agg_task(*args: Any) -> int:
             return len(args)
 
-        engine.add_task(name, agg_task, dependencies=deps if deps else ["root"])
+        engine.add_task(name, agg_task, dependencies=deps)
 
     return engine
 
@@ -60,6 +70,10 @@ def run_benchmark(args: argparse.Namespace) -> None:
     """Executes a high-load synthetic DAG benchmark and prints latency metrics."""
     node_count = args.nodes
     concurrency = args.concurrency
+
+    if node_count < 1:
+        print("❌ Error: --nodes must be at least 1", file=sys.stderr)
+        sys.exit(1)
 
     print(
         f"\n⚡ Catalyst Engine Benchmark: {node_count} nodes (concurrency={concurrency or 'unbounded'})"
@@ -98,11 +112,23 @@ def run_workflow_file(args: argparse.Namespace) -> None:
         print(f"❌ Error reading JSON workflow: {e}", file=sys.stderr)
         sys.exit(1)
 
-    engine = WorkflowEngine(max_concurrency=data.get("max_concurrency"))
+    if not isinstance(data, dict):
+        print(
+            "❌ Workflow Error: Workflow JSON root must be an object", file=sys.stderr
+        )
+        sys.exit(1)
+
     tasks_data = data.get("tasks", [])
+    if not isinstance(tasks_data, list):
+        print("❌ Workflow Error: 'tasks' must be a list", file=sys.stderr)
+        sys.exit(1)
+
+    engine = WorkflowEngine(max_concurrency=data.get("max_concurrency"))
 
     try:
         for t_def in tasks_data:
+            if not isinstance(t_def, dict):
+                raise TypeError("Each task definition must be a JSON object")
             name = t_def["name"]
             deps = t_def.get("dependencies", [])
             timeout = t_def.get("timeout")
@@ -117,20 +143,28 @@ def run_workflow_file(args: argparse.Namespace) -> None:
                     if operation == "echo":
                         return p if p is not None else (args or kwargs)
                     elif operation == "sleep":
-                        await asyncio.sleep(float(p or 0.05))
-                        return f"Slept {p}s"
+                        duration = 0.05 if p is None else float(p)
+                        if not math.isfinite(duration) or duration < 0:
+                            raise ValueError(
+                                f"Sleep duration must be a non-negative finite number, got {p!r}"
+                            )
+                        await asyncio.sleep(duration)
+                        return f"Slept {duration}s"
                     elif operation == "fail":
                         raise ValueError(p or "Forced failure")
                     elif operation == "compute":
                         nums: list[float] = []
                         for item in list(args) + list(kwargs.values()):
-                            if isinstance(item, (int, float)):
+                            if isinstance(item, (int, float)) and not isinstance(
+                                item, bool
+                            ):
                                 nums.append(float(item))
                             elif isinstance(item, (list, tuple, set)):
                                 nums.extend(
                                     float(x)
                                     for x in item
                                     if isinstance(x, (int, float))
+                                    and not isinstance(x, bool)
                                 )
                         return sum(nums) if nums else (p or 0)
                     return p
@@ -178,11 +212,23 @@ def validate_workflow_file(args: argparse.Namespace) -> None:
         print(f"❌ Error: Invalid JSON: {e}", file=sys.stderr)
         sys.exit(1)
 
-    engine = WorkflowEngine()
+    if not isinstance(data, dict):
+        print(
+            "❌ Validation Error: Workflow JSON root must be an object", file=sys.stderr
+        )
+        sys.exit(1)
+
     tasks_data = data.get("tasks", [])
+    if not isinstance(tasks_data, list):
+        print("❌ Validation Error: 'tasks' must be a list", file=sys.stderr)
+        sys.exit(1)
+
+    engine = WorkflowEngine()
 
     for t_def in tasks_data:
         try:
+            if not isinstance(t_def, dict):
+                raise TypeError("Each task definition must be a JSON object")
             engine.add_task(
                 name=t_def["name"],
                 func=lambda: None,

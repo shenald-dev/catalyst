@@ -22,6 +22,9 @@
 - **[Fixed]:** Safely upgraded direct patch dependencies (`pydantic`, `pydantic-core`, `opentelemetry-api`) via `uv lock --upgrade`.
 
 ## [Unreleased]
+- **[Fixed]:** Fixed `ZeroDivisionError` in `catalyst benchmark` (`create_sample_dag`) for small node counts (`--nodes 1..2`), validated malformed JSON structures in CLI `run`/`validate`, bounded API `sleep` durations (DoS guard) and rejected invalid `timeout <= 0`, fixed falsy-zero sleep and boolean-as-number bugs in `compute`, validated `RetryPolicy` non-negative bounds, ensured `WorkflowEngine._current_metrics` is always cleared via `finally` on `BaseException`, and added `task_retrying` listener and typo fix in `DASHBOARD_HTML`.
+- **[Optimized]:** Eliminated per-attempt nested `_execute_task` closure allocation in `WorkflowEngine._run_node`.
+- **[CI/CD]:** Migrated `pyproject.toml` `project.license` to PEP 639 SPDX string (`setuptools>=77.0.0`) to eliminate deprecation warnings, added `ruff check .` to `.github/workflows/ci.yml`, and corrected `@engine.task` retry signature in `README.md`.
 - **[Fixed]:** Prevented `_resolve_call_args` from passing positional arguments to single-parameter `KEYWORD_ONLY` / `VAR_KEYWORD` callables, fixed unbounded memory growth in `RunRegistry._runs_by_id`, escaped untrusted workflow/task names in `DASHBOARD_HTML` to prevent XSS, and returned clean 422/exit-1 errors for invalid workflow definitions in the API and CLI.
 - **[Pruned]:** Removed orphaned one-off patch scripts (`fix_cli.py`, `fix_lint.py`, `fix_lint2.py`, `fix_tests.py`, `fix_type.py`, `fix_type2.py`) and dead `WorkflowEngine._current_tasks` attribute, restoring clean `ruff check .`.
 - **[CI/CD]:** Added missing `pytest` test suite execution to GitHub Actions CI workflow (`ci.yml`) across Python 3.10, 3.11, and 3.12 matrices.

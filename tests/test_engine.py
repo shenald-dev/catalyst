@@ -790,3 +790,28 @@ def test_get_signature_value_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(inspect, "signature", mock_sig)
 
     assert _get_signature(unhashable) is None
+
+
+def test_retry_policy_rejects_negative_values() -> None:
+    from catalyst.domain.engine import RetryPolicy
+
+    with pytest.raises(ValueError, match="max_retries"):
+        RetryPolicy(max_retries=-1)
+    with pytest.raises(ValueError, match="delay"):
+        RetryPolicy(delay=-0.1)
+    with pytest.raises(ValueError, match="backoff"):
+        RetryPolicy(backoff=-1.0)
+
+
+def test_current_metrics_cleared_on_base_exception() -> None:
+    engine = WorkflowEngine()
+
+    def raise_interrupt() -> str:
+        raise KeyboardInterrupt("stop")
+
+    engine.add_task("interrupt", raise_interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        asyncio.run(engine.execute())
+
+    assert engine._current_metrics is None

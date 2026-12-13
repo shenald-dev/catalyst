@@ -47,7 +47,7 @@ Whether you are embedding a parallel task engine directly inside an async applic
 - **🔄 Dynamic Data Flow & Parameter Injection:** Downstream tasks automatically receive results from their dependencies via parameter name matching, positional inputs, `*args`, or dictionary context.
 - **🛡️ Fault Tolerance & Retry Policies:** Declarative `RetryPolicy` supporting exponential backoff, jitter, and selective exception filtering before recording a structured `TaskError`.
 - **🚦 Concurrency Limiting:** Built-in `max_concurrency` throttling using async semaphores to prevent resource and socket exhaustion under heavy loads.
-- **🎨 Ergonomic Decorator Syntax:** Author pipelines naturally with `@engine.task(dependencies=[...], retries=3)`.
+- **🎨 Ergonomic Decorator Syntax:** Author pipelines naturally with `@engine.task(dependencies=[...], retry_policy=RetryPolicy(max_retries=3))`.
 - **🖥️ Real-Time Visual Command Center (`/dashboard`):** Self-contained, zero-dependency glassmorphic dashboard featuring live SVG topological graph rendering, execution waterfalls, and telemetry history.
 - **📡 Server-Sent Events (SSE) Stream (`/api/v1/stream`):** Live stream delivering real-time lifecycle events (`task_started`, `task_completed`, `task_failed`, `task_skipped`, `task_retrying`).
 - **🛠️ High-Performance Developer CLI (`catalyst`):** Terminal CLI for running JSON pipelines, validating DAG syntax and cycles, benchmarking throughput, and launching services.

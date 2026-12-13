@@ -36,6 +36,14 @@ class RetryPolicy:
     jitter: bool = True
     retry_exceptions: tuple[type[BaseException], ...] = (Exception,)
 
+    def __post_init__(self) -> None:
+        if self.max_retries < 0:
+            raise ValueError("max_retries must be >= 0")
+        if self.delay < 0:
+            raise ValueError("delay must be >= 0")
+        if self.backoff < 0:
+            raise ValueError("backoff must be >= 0")
+
 
 @dataclass(slots=True)
 class TaskMetrics:
@@ -456,22 +464,29 @@ class WorkflowEngine:
             while attempt < max_attempts:
                 attempt += 1
                 try:
-
-                    async def _execute_task() -> Any:
-                        if is_async:
-                            coro = func(*call_args, **call_kwargs)
-                        else:
-                            coro = asyncio.to_thread(func, *call_args, **call_kwargs)
-
-                        if timeout is not None:
-                            return await asyncio.wait_for(coro, timeout=timeout)
-                        return await coro
-
                     if self._semaphore is not None:
                         async with self._semaphore:
-                            result = await _execute_task()
+                            coro = (
+                                func(*call_args, **call_kwargs)
+                                if is_async
+                                else asyncio.to_thread(func, *call_args, **call_kwargs)
+                            )
+                            result = (
+                                await asyncio.wait_for(coro, timeout=timeout)
+                                if timeout is not None
+                                else await coro
+                            )
                     else:
-                        result = await _execute_task()
+                        coro = (
+                            func(*call_args, **call_kwargs)
+                            if is_async
+                            else asyncio.to_thread(func, *call_args, **call_kwargs)
+                        )
+                        result = (
+                            await asyncio.wait_for(coro, timeout=timeout)
+                            if timeout is not None
+                            else await coro
+                        )
 
                     end_time = time.perf_counter()
                     if metrics:
@@ -554,55 +569,54 @@ class WorkflowEngine:
             for node in self._cached_topo_order
         }
         self._current_metrics = task_metrics
+        try:
+            for node in self._cached_topo_order:
+                deps = self._predecessors.get(node, [])
+                dep_tasks = tuple(tasks[dep] for dep in deps) if deps else ()
+                tasks[node] = asyncio.create_task(
+                    self._run_node(node, dep_tasks),
+                    name=node,
+                )
 
-        for node in self._cached_topo_order:
-            deps = self._predecessors.get(node, [])
-            dep_tasks = tuple(tasks[dep] for dep in deps) if deps else ()
-            tasks[node] = asyncio.create_task(
-                self._run_node(node, dep_tasks),
-                name=node,
+            if tasks:
+                try:
+                    await asyncio.gather(*tasks.values(), return_exceptions=True)
+                except BaseException:
+                    for task in tasks.values():
+                        task.cancel()
+                    await asyncio.gather(*tasks.values(), return_exceptions=True)
+                    raise
+
+            end_time = time.perf_counter()
+            total_duration_ms = (end_time - start_time) * 1000.0
+
+            raw_results = {}
+            for node, task in tasks.items():
+                try:
+                    raw_results[node] = task.result()
+                except asyncio.CancelledError as e:
+                    raw_results[node] = TaskError(node, e)
+
+            has_failure = any(isinstance(v, TaskError) for v in raw_results.values())
+            overall_status = "failure" if has_failure else "success"
+
+            if self._listeners:
+                self._emit_event(
+                    "workflow_completed",
+                    data={
+                        "status": overall_status,
+                        "duration_ms": total_duration_ms,
+                    },
+                )
+
+            return WorkflowResult(
+                results=raw_results,
+                task_metrics=task_metrics,
+                total_duration_ms=total_duration_ms,
+                status=overall_status,
             )
-
-        if tasks:
-            try:
-                await asyncio.gather(*tasks.values(), return_exceptions=True)
-            except BaseException:
-                self._current_metrics = None
-                for task in tasks.values():
-                    task.cancel()
-                await asyncio.gather(*tasks.values(), return_exceptions=True)
-                raise
-
-        end_time = time.perf_counter()
-        total_duration_ms = (end_time - start_time) * 1000.0
-
-        raw_results = {}
-        for node, task in tasks.items():
-            try:
-                raw_results[node] = task.result()
-            except asyncio.CancelledError as e:
-                raw_results[node] = TaskError(node, e)
-
-        has_failure = any(isinstance(v, TaskError) for v in raw_results.values())
-        overall_status = "failure" if has_failure else "success"
-
-        if self._listeners:
-            self._emit_event(
-                "workflow_completed",
-                data={
-                    "status": overall_status,
-                    "duration_ms": total_duration_ms,
-                },
-            )
-
-        result_obj = WorkflowResult(
-            results=raw_results,
-            task_metrics=task_metrics,
-            total_duration_ms=total_duration_ms,
-            status=overall_status,
-        )
-        self._current_metrics = None
-        return result_obj
+        finally:
+            self._current_metrics = None
 
     async def run(self, **_kwargs: Any) -> WorkflowResult:
         """Alias for execute() to maintain compatibility."""

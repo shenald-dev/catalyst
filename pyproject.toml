@@ -1,6 +1,7 @@
 [project]
 name = "catalyst"
-license = { text = "GPL-3.0-or-later" }
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 version = "1.0.0"
 description = "High-performance parallel DAG workflow platform: microsecond scheduler, real-time telemetry, visual command center, and CLI."
 authors = [    { name = "shenald-dev", email = "bot@shenald.dev" }
@@ -26,7 +27,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.ruff]

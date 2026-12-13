@@ -147,3 +147,44 @@ def test_dashboard_escapes_untrusted_html() -> None:
     assert "function escapeHtml(" in response.text
     assert "escapeHtml(name)" in response.text
     assert "escapeHtml(r.name" in response.text
+    assert "'task_retrying'" in response.text
+    assert "Engine Engine Status" not in response.text
+
+
+def test_declarative_workflow_sleep_bounds_and_zero() -> None:
+    payload = {
+        "name": "sleep_bounds",
+        "tasks": [
+            {"name": "zero", "operation": "sleep", "payload": 0},
+            {"name": "negative", "operation": "sleep", "payload": -1},
+            {"name": "excessive", "operation": "sleep", "payload": 9999},
+        ],
+    }
+    response = client.post("/api/v1/workflows/run", json=payload)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["results"]["zero"] == "Slept 0.0s"
+    assert "between 0 and" in data["results"]["negative"]["error"]
+    assert "between 0 and" in data["results"]["excessive"]["error"]
+
+
+def test_declarative_workflow_invalid_timeout_returns_422() -> None:
+    payload = {
+        "name": "bad_timeout",
+        "tasks": [{"name": "a", "operation": "echo", "timeout": 0}],
+    }
+    response = client.post("/api/v1/workflows/run", json=payload)
+    assert response.status_code == 422
+
+
+def test_declarative_workflow_compute_ignores_booleans() -> None:
+    payload = {
+        "name": "bool_compute",
+        "tasks": [
+            {"name": "src", "operation": "echo", "payload": [True, False, 7.5]},
+            {"name": "sum", "operation": "compute", "dependencies": ["src"]},
+        ],
+    }
+    response = client.post("/api/v1/workflows/run", json=payload)
+    assert response.status_code == 200
+    assert response.json()["results"]["sum"] == 7.5
